@@ -12,6 +12,8 @@
 
 #include <ranges>
 
+#include <atomic>
+
 #include <QQueue>
 #include <QTimer>
 
@@ -28,9 +30,11 @@ namespace clk = std::chrono;
 constexpr auto rttUpdateInterval = clk::milliseconds(70);
 constexpr auto rttAverageInterval = clk::milliseconds(500);
 constexpr auto networkResultInterval = clk::seconds(1);
+constexpr auto rttRequestMaxAge = clk::seconds(30);
 
 constexpr auto bandwidthMeasureDuration = clk::milliseconds(500);
 constexpr auto bandwidthMeasureInterval = clk::seconds(2);
+constexpr double bandwidthSmoothingWeight = 0.5;
 
 BOOL rttMeasureResponse(rdpAutoDetect *rdpAutodetect, RDP_TRANSPORT_TYPE, uint16_t sequence)
 {
@@ -67,15 +71,17 @@ public:
 
     uint16_t sequenceNumber = 0;
 
-    uint32_t lastBandwithMeasurement = 0;
+    double smoothedBandwidthBps = 0.0;
+    bool hasSmoothedBandwidth = false;
 
     bool rttEnabled = false;
     clk::system_clock::time_point lastRttUpdate;
     QHash<uint16_t, clk::system_clock::time_point> rttRequests;
     std::vector<RTTMeasurement> rttMeasurements;
 
-    clk::system_clock::duration minimumRtt;
-    clk::system_clock::duration averageRtt;
+    std::atomic<clk::system_clock::rep> minimumRttTicks{0};
+    std::atomic<clk::system_clock::rep> averageRttTicks{0};
+    std::atomic<uint32_t> averageBandwidthBps{0};
 
     clk::system_clock::time_point lastNetworkResult;
 
@@ -94,12 +100,17 @@ NetworkDetection::~NetworkDetection() = default;
 
 std::chrono::system_clock::duration NetworkDetection::minimumRTT() const
 {
-    return d->minimumRtt;
+    return clk::system_clock::duration(d->minimumRttTicks.load());
 }
 
 std::chrono::system_clock::duration NetworkDetection::averageRTT() const
 {
-    return d->averageRtt;
+    return clk::system_clock::duration(d->averageRttTicks.load());
+}
+
+quint32 NetworkDetection::bandwidth() const
+{
+    return d->averageBandwidthBps.load() * 8 / 1000;
 }
 
 void NetworkDetection::initialize()
@@ -151,6 +162,10 @@ void NetworkDetection::update()
 
     d->lastRttUpdate = now;
 
+    d->rttRequests.removeIf([now](const auto &it) {
+        return (now - it.value()) > rttRequestMaxAge;
+    });
+
     auto sequence = d->nextSequenceNumber();
     if (!sequence) {
         return;
@@ -192,7 +207,15 @@ bool NetworkDetection::onBandwidthMeasureResults(uint32_t timeDelta, uint32_t by
         return true;
     }
 
-    d->lastBandwithMeasurement = static_cast<uint32_t>((static_cast<uint64_t>(byteCount) * 1000ULL) / static_cast<uint64_t>(timeDelta));
+    const auto bytesPerSecond = static_cast<uint32_t>((static_cast<uint64_t>(byteCount) * 1000ULL) / static_cast<uint64_t>(timeDelta));
+    if (!d->hasSmoothedBandwidth) {
+        d->hasSmoothedBandwidth = true;
+        d->smoothedBandwidthBps = bytesPerSecond;
+    } else {
+        d->smoothedBandwidthBps = (1.0 - bandwidthSmoothingWeight) * d->smoothedBandwidthBps + bandwidthSmoothingWeight * bytesPerSecond;
+    }
+    d->averageBandwidthBps.store(static_cast<uint32_t>(d->smoothedBandwidthBps));
+    Q_EMIT bandwidthChanged();
 
     updateAverageRtt();
 
@@ -212,17 +235,20 @@ void NetworkDetection::updateAverageRtt()
         return;
     }
 
-    d->minimumRtt = std::numeric_limits<clk::system_clock::duration>::max();
+    auto minimum = std::numeric_limits<clk::system_clock::duration>::max();
     auto sum = clk::system_clock::duration(0);
-    std::for_each(d->rttMeasurements.begin(), d->rttMeasurements.end(), [this, &sum](const auto &measurement) {
-        d->minimumRtt = std::min(d->minimumRtt, measurement.roundTripTime);
+    std::for_each(d->rttMeasurements.begin(), d->rttMeasurements.end(), [&minimum, &sum](const auto &measurement) {
+        minimum = std::min(minimum, measurement.roundTripTime);
         sum = sum + measurement.roundTripTime;
     });
-    d->averageRtt = sum / d->rttMeasurements.size();
+    const auto average = sum / d->rttMeasurements.size();
+    d->minimumRttTicks.store(minimum.count());
+    d->averageRttTicks.store(average.count());
 
     Q_EMIT rttChanged();
 
-    if (d->lastBandwithMeasurement == 0) {
+    const auto bandwidthBps = d->averageBandwidthBps.load();
+    if (bandwidthBps == 0) {
         return;
     }
 
@@ -234,9 +260,9 @@ void NetworkDetection::updateAverageRtt()
 
     rdpNetworkCharacteristicsResult result;
     result.type = RDP_NETCHAR_RESULT_TYPE_BASE_RTT_BW_AVG_RTT;
-    result.baseRTT = clk::duration_cast<clk::milliseconds>(d->minimumRtt).count();
-    result.averageRTT = clk::duration_cast<clk::milliseconds>(d->averageRtt).count();
-    result.bandwidth = d->lastBandwithMeasurement;
+    result.baseRTT = clk::duration_cast<clk::milliseconds>(minimum).count();
+    result.averageRTT = clk::duration_cast<clk::milliseconds>(average).count();
+    result.bandwidth = bandwidthBps;
     if (const auto sequence = d->nextSequenceNumber()) {
         d->rdpAutodetect->NetworkCharacteristicsResult(d->rdpAutodetect, RDP_TRANSPORT_TCP, *sequence, &result);
     }

@@ -150,7 +150,7 @@ public:
     {
         m_sessionStarted = true;
         auto &session = sessions.at(monitor);
-        connection->videoStream()->setPipeWireSource(monitor, session->nodeId(), session->takePipeWireFd());
+        connection->videoStream()->setPipeWireSource(monitor, session->nodeId(), session->objectSerial(), session->takePipeWireFd());
         connection->videoStream()->setStreamingEnabled(connection->videoStream()->enabled());
     }
 

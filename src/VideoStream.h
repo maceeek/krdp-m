@@ -97,14 +97,16 @@ public:
     /**
      * Set the PipeWire node to stream from.
      *
+     * \param objectSerial The object serial of the node, preferred over the
+     *        node id. quint64(-1) if unknown, e.g. with older portals.
      * \param fd A PipeWire remote to use, or -1 to use the default PipeWire
      *           instance. The VideoStream takes ownership of the fd.
      */
-    void setPipeWireSource(quint32 nodeId, int fd = -1);
+    void setPipeWireSource(quint32 nodeId, quint64 objectSerial, int fd = -1);
     /**
      * Set the PipeWire node to stream the monitor with index \p monitor from.
      */
-    void setPipeWireSource(int monitor, quint32 nodeId, int fd = -1);
+    void setPipeWireSource(int monitor, quint32 nodeId, quint64 objectSerial, int fd = -1);
 
     /**
      * Set the monitors of the client.

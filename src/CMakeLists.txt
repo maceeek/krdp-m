@@ -18,6 +18,8 @@ target_sources(KRdp PRIVATE
     AbstractSession.cpp
     Clipboard.cpp
     Clipboard.h
+    EiConnection.cpp
+    EiConnection.h
     RdpConnection.cpp
     Server.cpp
     Server.h
@@ -95,6 +97,7 @@ target_link_libraries(KRdp PUBLIC
     K::KPipeWire
     K::KPipeWireRecord
     K::KPipeWireDmaBuf
+    PkgConfig::Libei
     XKB::XKB
 )
 

@@ -27,6 +27,7 @@ public:
     QSize logicalSize;
     quint32 nodeId = 0;
     int pipeWireFd = -1;
+    quint64 objectSerial = quint64(-1);
 };
 
 AbstractSession::AbstractSession()
@@ -132,14 +133,6 @@ void AbstractSession::setVirtualMonitorScale(qreal scale)
     }
 }
 
-QPointF AbstractSession::mapToLogical(const QPointF &position, const QRectF &target) const
-{
-    if (d->size.isEmpty()) {
-        return target.topLeft();
-    }
-    return QPointF{target.x() + (position.x() / d->size.width()) * target.width(), target.y() + (position.y() / d->size.height()) * target.height()};
-}
-
 bool AbstractSession::isStarted() const
 {
     return d->started;
@@ -175,6 +168,11 @@ int AbstractSession::takePipeWireFd()
     return std::exchange(d->pipeWireFd, -1);
 }
 
+quint64 AbstractSession::objectSerial() const
+{
+    return d->objectSerial;
+}
+
 void AbstractSession::setNodeId(quint32 nodeId)
 {
     d->nodeId = nodeId;
@@ -196,6 +194,10 @@ void AbstractSession::setStarted(bool s)
     }
 }
 
+void AbstractSession::setObjectSerial(quint64 objectSerial)
+{
+    d->objectSerial = objectSerial;
+}
 }
 
 #include "AbstractSession.moc"

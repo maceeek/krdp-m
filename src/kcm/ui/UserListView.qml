@@ -18,7 +18,7 @@ ListView {
     headerPositioning: ListView.OverlayHeader
     header: Kirigami.InlineViewHeader {
         width: userListView.width
-        text: i18nc("@title", "Usernames")
+        text: i18nc("@title", "Allowed users")
         actions: [
             Kirigami.Action {
                 icon.name: "list-add-symbolic"
@@ -64,13 +64,18 @@ ListView {
                 icon.width: 0
 
                 text: model.userName
-                subtitle: i18nc("@info:usagetip used as a subtitle for a title+subtitle list item", "Login with your system password")
+                subtitle: i18nc("@info:usagetip used as a subtitle for a title+subtitle list item", "Log in with your system password")
 
                 // Help line up text and actions
                 Kirigami.Theme.useAlternateBackgroundColor: true
 
                 checked: model.systemUserEnabled
                 onToggled: model.systemUserEnabled = checked
+
+                KCM.SettingStateBinding {
+                    configObject: settings
+                    settingName: "systemUserEnabled"
+                }
             }
         }
 

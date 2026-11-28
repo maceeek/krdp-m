@@ -200,11 +200,23 @@ public:
             return fcntl(pipeWireFd, F_DUPFD_CLOEXEC, 3);
         }
 
+        bool createSourceStream()
+        {
+            // Without an object serial (ScreenCast before version 6) only
+            // the node id is known.
+            if (objectSerial != quint64(-1)) {
+                return sourceStream->createStream(objectSerial, duplicatePipeWireFd());
+            }
+            return sourceStream->createStream(nodeId, duplicatePipeWireFd());
+        }
+
         std::unique_ptr<PipeWireEncodedStream> encodedStream;
         std::unique_ptr<PipeWireSourceStream> sourceStream;
         // Encodes the frames of sourceStream: AV1, or H.264 on NVIDIA GPUs.
         std::unique_ptr<FrameEncoder> encoder;
         quint32 nodeId = 0;
+        // Preferred over nodeId, it is not reused by PipeWire.
+        quint64 objectSerial = quint64(-1);
         int pipeWireFd = -1;
         QSize size;
         // Desired PipeWire format, retained across codec changes and restarts.
@@ -490,6 +502,7 @@ void VideoStream::createStream(int monitor)
             onCursorChanged(monitor, cursor);
         });
         if (stream.nodeId != 0) {
+            stream.encodedStream->setObjectSerial(stream.objectSerial);
             stream.encodedStream->setNodeId(stream.nodeId);
             if (stream.pipeWireFd > 0) {
                 stream.encodedStream->setFd(stream.duplicatePipeWireFd());
@@ -580,7 +593,7 @@ void VideoStream::createStream(int monitor)
         });
 
         if (stream.nodeId != 0 && stream.pipeWireFd) {
-            if (!stream.sourceStream->createStream(stream.nodeId, stream.duplicatePipeWireFd())) {
+            if (!stream.createSourceStream()) {
                 qCWarning(KRDP) << "Could not create PipeWire source stream" << stream.sourceStream->error();
                 d->session->close(RdpConnection::CloseReason::VideoInitFailed);
                 return;
@@ -980,12 +993,12 @@ void VideoStream::setVideoQuality(quint8 quality)
     }
 }
 
-void VideoStream::setPipeWireSource(quint32 nodeId, int fd)
+void VideoStream::setPipeWireSource(quint32 nodeId, quint64 objectSerial, int fd)
 {
-    setPipeWireSource(0, nodeId, fd);
+    setPipeWireSource(0, nodeId, objectSerial, fd);
 }
 
-void VideoStream::setPipeWireSource(int monitor, quint32 nodeId, int fd)
+void VideoStream::setPipeWireSource(int monitor, quint32 nodeId, quint64 objectSerial, int fd)
 {
     if (monitor < 0 || monitor >= int(d->streams.size())) {
         qCWarning(KRDP) << "PipeWire source for unknown monitor" << monitor;
@@ -997,11 +1010,13 @@ void VideoStream::setPipeWireSource(int monitor, quint32 nodeId, int fd)
 
     auto &stream = *d->streams.at(monitor);
     stream.nodeId = nodeId;
+    stream.objectSerial = objectSerial;
     if (stream.pipeWireFd > 0 && stream.pipeWireFd != fd) {
         ::close(stream.pipeWireFd);
     }
     stream.pipeWireFd = fd;
     if (stream.encodedStream) {
+        stream.encodedStream->setObjectSerial(objectSerial);
         stream.encodedStream->setNodeId(nodeId);
         if (stream.pipeWireFd > 0) {
             stream.encodedStream->setFd(stream.duplicatePipeWireFd());
@@ -1011,7 +1026,7 @@ void VideoStream::setPipeWireSource(int monitor, quint32 nodeId, int fd)
         }
     }
     if (stream.sourceStream) {
-        if (!stream.sourceStream->createStream(nodeId, stream.duplicatePipeWireFd())) {
+        if (!stream.createSourceStream()) {
             qCWarning(KRDP) << "Could not create PipeWire source stream" << stream.sourceStream->error();
             d->session->close(RdpConnection::CloseReason::VideoInitFailed);
             return;

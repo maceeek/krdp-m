@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 import QtQuick
-import QtQuick.Controls as QQC2
 import QtQuick.Layouts
-import QtQuick.Dialogs as QtDialogs
+
+import QtQuick.Controls as QQC2
+
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 
@@ -17,8 +18,6 @@ KCM.ScrollViewKCM {
     // Used to avoid showing error when KCM is opened first time
     // and last run ended in an error, to avoid confusing users.
     property bool kcmJustOpened: true
-
-    extraFooterTopPadding: true // This makes separator below scrollview visible
 
     EditUserModal {
         id: editUserModal
@@ -141,16 +140,17 @@ KCM.ScrollViewKCM {
             Layout.margins: headerLayout.spacings
 
             QQC2.Label {
-                text: i18n("Set up remote login to connect using apps supporting the “RDP” remote desktop protocol.")
+                text: i18n("Users listed below can log into this device remotely using apps that support the “RDP” protocol.")
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 verticalAlignment: Text.AlignVCenter
                 Layout.alignment: Qt.AlignHCenter
+                visible: !toggleServerSwitch.checked
             }
 
             QQC2.Label {
                 visible: toggleServerSwitch.checked
-                text: i18nc("@info:usagetip", "Use any of the following addresses to connect to this device:")
+                text: i18nc("@info:usagetip", "Connect to this device at any of the following addresses:")
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 verticalAlignment: Text.AlignVCenter
@@ -202,251 +202,361 @@ KCM.ScrollViewKCM {
         }
     }
 
+    // The form is in the list's own footer, not KCM.ScrollViewKCM's fixed page footer,
+    // so it scrolls with the list instead of overflowing past a short window's height.
     view: UserListView {
         id: userListView
-    }
 
-    footer: Kirigami.FormLayout {
-        id: settingsLayout
-
-        readonly property bool showAdvancedCertUI: !autoGenCertSwitch.checked
-
-        Item {
-            Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: i18nc("title:group Group of RDP server settings", "Server Settings")
+        footerPositioning: ListView.InlineFooter
+        footer: Item {
+            height: settingsFooter.height
         }
 
-        QQC2.CheckBox {
-            id: autostartOnLogin
-            visible: kcm.managementAvailable
-            text: i18nc("@option:check", "Autostart on login")
-            checked: settings.autostart
-            onToggled: {
-                settings.autostart = checked;
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "autostart"
-            }
-        }
+        // Due to strange behaviour with PullBackFooter, ListView's positioning and originY with the header,
+        // we have ListView reserve scrolling room for the footer and position it manually with the following
+        // horribly-derived expression for bottomMargin
+        QQC2.ToolBar {
+            id: settingsFooter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: userListView.contentY - userListView.originY + Math.min(0, userListView.height - userListView.contentHeight)
 
-        QQC2.TextField {
-            id: portField
-            inputMask: "99999999"
-            Layout.maximumWidth: Kirigami.Units.gridUnit * 5
-            inputMethodHints: Qt.ImhDigitsOnly
-            Kirigami.FormData.label: i18nc("@label:textbox", "Listening Port:")
-            text: settings.listenPort
-            onTextEdited: {
-                settings.listenPort = text;
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "listenPort"
-            }
-        }
+            width: userListView.width
 
-        ColumnLayout {
-            enabled: userListView.count > 0
-            Layout.preferredWidth: certKeyLayout.width
+            position: QQC2.ToolBar.Footer
 
-            Kirigami.FormData.label: i18nc("@label:textbox", "Video quality:")
-            Kirigami.FormData.buddyFor: qualitySlider
-            QQC2.Slider {
-                id: qualitySlider
-                Layout.fillWidth: true
-                from: 50
-                to: 100
-                stepSize: 5
-                Kirigami.StyleHints.tickMarkStepSize: stepSize
-                value: settings.quality
-                onMoved: {
-                    settings.quality = value;
+            contentItem: Kirigami.Form {
+                id: settingsLayout
+
+                readonly property bool showAdvancedCertUI: !autoGenCertSwitch.checked
+
+                Kirigami.FormGroup {
+                    title: i18nc("@title:group", "Server Settings")
+
+                    Kirigami.FormEntry {
+                        title: i18nc("part of a sentence: 'Start server [automatically on login]'", "Start server:")
+                        visible: kcm.managementAvailable
+
+                        contentItem: QQC2.CheckBox {
+                            text: i18nc("part of a sentence: 'Start server automatically on login'", "Automatically on login")
+                            checked: settings.autostart
+                            onToggled: settings.autostart = checked
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "autostart"
+                            }
+                        }
+                    }
+
+                    Kirigami.FormEntry {
+                        title: i18n("Listening port:")
+
+                        contentItem: QQC2.SpinBox {
+                            id: portField
+
+                            from: 1024
+                            to: 65535
+                            stepSize: 1
+                            validator: IntValidator {
+                                bottom: portField.from
+                                top: portField.to
+                            }
+
+                            value: settings.listenPort
+                            onValueModified: settings.listenPort = value
+
+                            textFromValue: (value, locale) => {
+                                // Commas should not appear in port numbers
+                                locale.numberOptions = Locale.OmitGroupSeparator;
+                                return Number(value).toLocaleString(locale, 'f', 0);
+                            }
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "listenPort"
+                            }
+                        }
+                    }
+
+                    Kirigami.FormSeparator {}
+
+                    Kirigami.FormEntry {
+                        title: i18nc("@label", "Shared folders:")
+
+                        contentItem: QQC2.CheckBox {
+                            text: i18nc("@option:check", "Show folders shared by the client in thinclient_drives")
+                            checked: settings.driveRedirection
+                            onToggled: settings.driveRedirection = checked
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "driveRedirection"
+                            }
+                        }
+                    }
+
+                    Kirigami.FormSeparator {}
+
+                    Kirigami.FormEntry {
+                        title: i18n("Quality:")
+
+                        contentItem: ColumnLayout {
+                            Kirigami.FormData.buddyFor: qualitySlider
+
+                            spacing: Kirigami.Units.smallSpacing
+
+                            QQC2.Slider {
+                                id: qualitySlider
+                                Layout.fillWidth: true
+
+                                from: 50
+                                to: 100
+                                stepSize: 5
+
+                                Kirigami.StyleHints.tickMarkStepSize: stepSize
+                                snapMode: QQC2.Slider.SnapAlways
+
+                                value: settings.quality
+                                onMoved: settings.quality = value
+
+                                KCM.SettingStateBinding {
+                                    configObject: settings
+                                    settingName: "quality"
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.maximumWidth: qualitySlider.width
+                                Layout.fillWidth: true
+                                Layout.bottomMargin: qualitySlider.Layout.topMargin
+
+                                spacing: 0
+
+                                QQC2.Label {
+                                    Layout.fillWidth: true
+                                    text: i18nc("Animation speed", "Responsiveness")
+                                    textFormat: Text.PlainText
+                                    horizontalAlignment: Text.AlignLeft
+                                }
+
+                                QQC2.Label {
+                                    Layout.fillWidth: true
+                                    text: i18nc("Animation speed", "Quality")
+                                    textFormat: Text.PlainText
+                                    horizontalAlignment: Text.AlignRight
+                                }
+                            }
+                        }
+                    }
                 }
-                KCM.SettingStateBinding {
-                    configObject: settings
-                    settingName: "quality"
-                }
-            }
-            RowLayout {
-                QQC2.Label {
-                    text: i18nc("@label:slider", "Responsiveness")
-                }
-                Item {
-                    Layout.fillWidth: true
-                }
-                QQC2.Label {
-                    text: i18nc("@label:slider", "Quality")
-                }
-            }
-        }
 
-        QQC2.CheckBox {
-            Kirigami.FormData.label: i18nc("@label", "Shared folders:")
-            text: i18nc("@option:check", "Show folders shared by the client in thinclient_drives")
-            checked: settings.driveRedirection
-            onToggled: {
-                settings.driveRedirection = checked;
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "driveRedirection"
-            }
-        }
+                Kirigami.FormGroup {
+                    title: i18nc("@title:group", "Displays")
 
-        Item {
-            Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: i18nc("title:group Group of RDP server settings", "Displays")
-        }
+                    Kirigami.FormEntry {
+                        title: i18nc("@label:listbox", "Remote sessions show:")
+                        subtitle: settings.virtualDisplayMode === 2
+                            ? xi18nc("@info", "The virtual monitor follows the size of the client window. The monitors of this computer are turned off while a client is connected, press <shortcut>Meta+Ctrl+Alt+R</shortcut> at this computer to turn them back on.")
+                            : settings.virtualDisplayMode === 1 ? i18nc("@info", "The virtual monitor follows the size of the client window.") : ""
 
-        QQC2.ComboBox {
-            id: virtualDisplayCombo
-            Kirigami.FormData.label: i18nc("@label:listbox", "Remote sessions show:")
-            // Same order as the VirtualDisplayMode choices in krdpserversettings.kcfg
-            implicitContentWidthPolicy: QQC2.ComboBox.WidestText
-            model: [
-                i18nc("@item:inlistbox virtual display mode", "Monitors of this computer"),
-                i18nc("@item:inlistbox virtual display mode", "Virtual monitor next to them"),
-                i18nc("@item:inlistbox virtual display mode", "Virtual monitor only"),
-            ]
-            currentIndex: settings.virtualDisplayMode
-            onActivated: index => {
-                settings.virtualDisplayMode = index;
-            }
-            Connections {
-                target: settings
-                function onVirtualDisplayModeChanged() {
-                    virtualDisplayCombo.currentIndex = settings.virtualDisplayMode;
+                        contentItem: QQC2.ComboBox {
+                            id: virtualDisplayCombo
+                            // Same order as the VirtualDisplayMode choices in krdpserversettings.kcfg
+                            implicitContentWidthPolicy: QQC2.ComboBox.WidestText
+                            model: [
+                                i18nc("@item:inlistbox virtual display mode", "Monitors of this computer"),
+                                i18nc("@item:inlistbox virtual display mode", "Virtual monitor next to them"),
+                                i18nc("@item:inlistbox virtual display mode", "Virtual monitor only"),
+                            ]
+                            currentIndex: settings.virtualDisplayMode
+                            onActivated: index => {
+                                settings.virtualDisplayMode = index;
+                            }
+                            Connections {
+                                target: settings
+                                function onVirtualDisplayModeChanged() {
+                                    virtualDisplayCombo.currentIndex = settings.virtualDisplayMode;
+                                }
+                            }
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "virtualDisplayMode"
+                            }
+                        }
+                    }
+
+                    Kirigami.FormEntry {
+                        visible: settings.virtualDisplayMode === 2
+
+                        contentItem: QQC2.CheckBox {
+                            text: i18nc("@option:check", "Turn monitors back on when someone uses this computer")
+                            checked: settings.detectLocalInput
+                            onToggled: settings.detectLocalInput = checked
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "detectLocalInput"
+                            }
+                        }
+                    }
+
+                    Kirigami.FormEntry {
+                        visible: settings.virtualDisplayMode === 2
+
+                        contentItem: QQC2.CheckBox {
+                            text: i18nc("@option:check", "Lock the screen when the monitors are turned back on")
+                            checked: settings.lockOnLocalTakeover
+                            onToggled: settings.lockOnLocalTakeover = checked
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "lockOnLocalTakeover"
+                            }
+                        }
+                    }
+
+                    Kirigami.FormEntry {
+                        visible: settings.virtualDisplayMode === 2
+
+                        contentItem: QQC2.CheckBox {
+                            text: i18nc("@option:check", "Disconnect remote clients when the monitors are turned back on")
+                            checked: settings.disconnectOnLocalTakeover
+                            onToggled: settings.disconnectOnLocalTakeover = checked
+
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "disconnectOnLocalTakeover"
+                            }
+                        }
+                    }
                 }
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "virtualDisplayMode"
-            }
-        }
 
-        QQC2.Label {
-            visible: settings.virtualDisplayMode !== 0
-            Layout.maximumWidth: certKeyLayout.width
-            wrapMode: Text.Wrap
-            font: Kirigami.Theme.smallFont
-            text: settings.virtualDisplayMode === 2
-                ? xi18nc("@info", "The virtual monitor follows the size of the client window. The monitors of this computer are turned off while a client is connected, press <shortcut>Meta+Ctrl+Alt+R</shortcut> at this computer to turn them back on.")
-                : i18nc("@info", "The virtual monitor follows the size of the client window.")
-        }
+                Kirigami.FormGroup {
+                    title: i18nc("@title:group", "Security Certificates")
 
-        QQC2.CheckBox {
-            visible: settings.virtualDisplayMode === 2
-            text: i18nc("@option:check", "Turn monitors back on when someone uses this computer")
-            checked: settings.detectLocalInput
-            onToggled: {
-                settings.detectLocalInput = checked;
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "detectLocalInput"
-            }
-        }
+                    Kirigami.FormEntry {
+                        title: i18nc("part of a sentence: 'Generate certificates [automatically]'", "Generate certificates:")
 
-        QQC2.CheckBox {
-            visible: settings.virtualDisplayMode === 2
-            text: i18nc("@option:check", "Lock the screen when the monitors are turned back on")
-            checked: settings.lockOnLocalTakeover
-            onToggled: {
-                settings.lockOnLocalTakeover = checked;
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "lockOnLocalTakeover"
-            }
-        }
+                        contentItem: QQC2.CheckBox {
+                            id: autoGenCertSwitch
 
-        QQC2.CheckBox {
-            visible: settings.virtualDisplayMode === 2
-            text: i18nc("@option:check", "Disconnect remote clients when the monitors are turned back on")
-            checked: settings.disconnectOnLocalTakeover
-            onToggled: {
-                settings.disconnectOnLocalTakeover = checked;
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "disconnectOnLocalTakeover"
-            }
-        }
+                            text: i18nc("part of a sentence: '[Generate certificates] automatically'", "Automatically")
+                            checked: settings.autogenerateCertificates
+                            onCheckedChanged: {
+                                settings.autogenerateCertificates = checked;
+                                if (checked) {
+                                    kcm.generateCertificate();
 
-        Item {
-            Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: i18nc("title:group Group of RDP server settings", "Security Certificates")
-        }
+                                    certPathField.text = kcm.defaultCertificatePath;
+                                    certKeyPathField.text = kcm.defaultCertificateKeyPath;
+                                }
+                            }
 
-        QQC2.CheckBox {
-            id: autoGenCertSwitch
-            text: i18nc("@label:check generate security certificates automatically", "Generate automatically")
-            checked: settings.autogenerateCertificates
-            onToggled: {
-                settings.autogenerateCertificates = checked;
-                if (checked) {
-                    kcm.generateCertificate();
-                }
-            }
-            KCM.SettingStateBinding {
-                configObject: settings
-                settingName: "autogenerateCertificates"
-            }
-        }
+                            KCM.SettingStateBinding {
+                                configObject: settings
+                                settingName: "autogenerateCertificates"
+                            }
+                        }
+                    }
 
-        RowLayout {
-            id: certLayout
-            visible: settingsLayout.showAdvancedCertUI
-            spacing: Kirigami.Units.smallSpacing
-            Kirigami.FormData.label: i18nc("@label:textbox", "Certificate path:")
-            QQC2.TextField {
-                id: certPathField
-                implicitWidth: Kirigami.Units.gridUnit * 14
-                text: settings.certificate
-                onTextChanged: {
-                    settings.certificate = text;
-                }
-                KCM.SettingStateBinding {
-                    configObject: settings
-                    settingName: "certificate"
-                }
-            }
-            QQC2.Button {
-                icon.name: "folder-open-symbolic"
-                text: i18nc("@action:button", "Choose Certificate File…")
-                display: QQC2.AbstractButton.IconOnly
-                onClicked: {
-                    certLoader.selectKey = false;
-                    certLoader.active = true;
-                }
-            }
-        }
+                    Kirigami.FormEntry {
+                        title: i18n("Certificate path:")
+                        visible: settingsLayout.showAdvancedCertUI
 
-        RowLayout {
-            id: certKeyLayout
-            spacing: Kirigami.Units.smallSpacing
-            Kirigami.FormData.label: i18nc("@label:textbox", "Certificate key path:")
-            visible: settingsLayout.showAdvancedCertUI
-            QQC2.TextField {
-                id: certKeyPathField
-                implicitWidth: Kirigami.Units.gridUnit * 14
-                text: settings.certificateKey
-                onTextChanged: {
-                    settings.certificateKey = text;
-                }
-                KCM.SettingStateBinding {
-                    configObject: settings
-                    settingName: "certificateKey"
-                }
-            }
-            QQC2.Button {
-                icon.name: "folder-open-symbolic"
-                text: i18nc("@action:button", "Choose Certificate Key File…")
-                display: QQC2.AbstractButton.IconOnly
-                onClicked: {
-                    certLoader.selectKey = true;
-                    certLoader.active = true;
+                        contentItem: RowLayout {
+                            Kirigami.FormData.buddyFor: certPathField
+
+                            spacing: Kirigami.Units.smallSpacing
+
+                            Kirigami.ActionTextField {
+                                id: certPathField
+                                placeholderText: i18nc("@info:placeholder", "Enter certificate path…")
+
+                                rightActions: Kirigami.Action {
+                                    icon.name: "edit-clear-symbolic"
+                                    visible: certPathField.text !== ""
+                                    onTriggered: {
+                                        certPathField.text = ""
+                                    }
+                                }
+
+                                text: settings.certificate
+                                onAccepted: settings.certificate = text
+
+                                KCM.SettingHighlighter {
+                                    highlight: certPathField.text !== kcm.defaultCertificatePath
+                                }
+                            }
+
+                            QQC2.Button {
+                                icon.name: "folder-open-symbolic"
+                                text: i18nc("@action:button", "Choose certificate file…")
+                                display: QQC2.AbstractButton.IconOnly
+
+                                onClicked: {
+                                    certLoader.selectKey = false;
+                                    certLoader.active = true;
+                                }
+
+                                QQC2.ToolTip.visible: hovered || activeFocus
+                                QQC2.ToolTip.text: text
+                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                Accessible.description: i18n("Opens a file picker for the certificate file")
+                                Accessible.onPressAction: onClicked()
+                            }
+                        }
+                    }
+
+                    Kirigami.FormEntry {
+                        title: i18n("Certificate key path:")
+                        visible: settingsLayout.showAdvancedCertUI
+
+                        contentItem: RowLayout {
+                            Kirigami.FormData.buddyFor: certKeyPathField
+
+                            spacing: Kirigami.Units.smallSpacing
+
+                            Kirigami.ActionTextField {
+                                id: certKeyPathField
+                                placeholderText: i18nc("@info:placeholder", "Enter certificate key path…")
+
+                                rightActions: Kirigami.Action {
+                                    icon.name: "edit-clear-symbolic"
+                                    visible: certKeyPathField.text !== ""
+                                    onTriggered: {
+                                        certKeyPathField.text = ""
+                                    }
+                                }
+
+                                text: settings.certificateKey
+                                onAccepted: settings.certificateKey = text
+
+                                KCM.SettingHighlighter {
+                                    highlight: certKeyPathField.text !== kcm.defaultCertificateKeyPath
+                                }
+                            }
+
+                            QQC2.Button {
+                                icon.name: "folder-open-symbolic"
+                                text: i18nc("@action:button", "Choose certificate key file…")
+                                display: QQC2.AbstractButton.IconOnly
+
+                                onClicked: {
+                                    certLoader.selectKey = true;
+                                    certLoader.active = true;
+                                }
+
+                                QQC2.ToolTip.visible: hovered || activeFocus
+                                QQC2.ToolTip.text: text
+                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                Accessible.description: i18n("Opens a file picker for the certificate key file")
+                                Accessible.onPressAction: onClicked()
+                            }
+                        }
+                    }
                 }
             }
         }

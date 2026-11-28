@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2023 Arjen Hiemstra <ahiemstra@heimr.nl>
 # SPDX-License-Identifier: BSD-2-Clause
 
-set(PROJECT_VERSION "6.7.5")
+set(PROJECT_VERSION "6.8.3")
 
 cmake_minimum_required(VERSION 3.16)
 
-set(QT_MIN_VERSION "6.10.0")
-set(KF6_MIN_VERSION "6.29.0")
+set(QT_MIN_VERSION "6.11.0")
+set(KF6_MIN_VERSION "6.30.0")
 set(KDE_COMPILERSETTINGS_LEVEL "5.85")
 
 project(KRdp VERSION "${PROJECT_VERSION}")
@@ -36,11 +36,11 @@ include(ECMFindQmlModule)
 option(BUILD_EXAMPLES "Build example applications" ON)
 option(BUILD_PLASMA_SESSION "Build support for Plasma Screencasting extensions" ON)
 
-find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Quick Gui Network DBus WaylandClient Qml)
+find_package(PkgConfig REQUIRED)
 
-if (Qt6Gui_VERSION VERSION_GREATER_EQUAL "6.10.0")
-    find_package(Qt6GuiPrivate ${QT_MIN_VERSION} REQUIRED NO_MODULE)
-endif()
+find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED Core Concurrent Quick Gui Network DBus WaylandClient Qml)
+
+find_package(Qt6GuiPrivate ${QT_MIN_VERSION} REQUIRED NO_MODULE)
 
 find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS Config DBusAddons KCMUtils I18n CoreAddons StatusNotifierItem Crash GuiAddons IdleTime)
 # Custom modes, used to resize virtual monitors, need libkscreen 6.6
@@ -87,8 +87,8 @@ unset(CMAKE_REQUIRED_INCLUDES)
 if (NOT FREERDP_RDPDR_DRIVE_API_FOUND)
     message(FATAL_ERROR "KRdp-M needs a FreeRDP-M with the server drive API of FreeRDP 3.33 for drive redirection, update freerdp-m-git")
 endif()
-find_package(KPipeWire 5.27.80 REQUIRED)
-find_package(PkgConfig REQUIRED)
+# Object serials of PipeWire nodes and pausing the encoder need KPipeWire 6.8
+find_package(KPipeWire 6.7.90 REQUIRED)
 pkg_check_modules(Libxcvt REQUIRED IMPORTED_TARGET libxcvt)
 pkg_check_modules(FFmpeg REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
 add_feature_info(FFmpeg FFmpeg_FOUND "Hardware H.264 encoding with NVENC on NVIDIA GPUs")
@@ -115,6 +115,8 @@ set_package_properties(PAM PROPERTIES DESCRIPTION "PAM Libraries"
                        TYPE REQUIRED
                        PURPOSE "Required for authentication"
                       )
+
+pkg_check_modules(Libei REQUIRED IMPORTED_TARGET libei-1.0>=1.6)
 
 ecm_find_qmlmodule(org.kde.kirigamiaddons.formcard REQUIRED)
 
