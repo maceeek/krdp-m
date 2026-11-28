@@ -34,6 +34,7 @@ public:
         Portal,
         Plasma,
     };
+    Q_ENUM(SessionType)
 
     SessionController(KRdp::Server *server, SessionType sessionType);
     ~SessionController() override;

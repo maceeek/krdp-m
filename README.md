@@ -1,12 +1,12 @@
 # KRdp-M
 
 KRdp-M is a fork of [KRdp](https://invent.kde.org/plasma/krdp), the RDP server
-of KDE Plasma, based on its Plasma 6.7 branch. It adds virtual displays that
+of KDE Plasma, based on its Plasma 6.8.3 release. It adds virtual displays that
 follow the RDP client, see [Virtual displays](#virtual-displays) below,
 [hardware encoding on NVIDIA GPUs](#hardware-encoding-on-nvidia-gpus) and
 [AV1 encoding](#av1-encoding) for clients using FreeRDP-M.
 
-It builds against the libraries of Plasma 6.7 and
+It builds against the libraries of Plasma 6.8 and
 [FreeRDP-M](https://github.com/maceeek/freerdp-m), and replaces the `krdp` package,
 for Arch Linux and CachyOS see [Installing on Arch Linux and CachyOS](#installing-on-arch-linux-and-cachyos).
 
@@ -313,7 +313,7 @@ Features:
 The example server requires a username and password to be provided on the command line, which will be used when connecting from an RDP client. They can be provided using the `-u` and `-p` command line parameters, respectively. For example:
 
 ```
-krdpserver -u user -p test
+krdpserver -u user -p pass
 ```
 
 The server will then listen on all interfaces on port 3389, and clients can connect with the username "user" and the password "pass".

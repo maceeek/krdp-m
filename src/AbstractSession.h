@@ -11,8 +11,6 @@
 
 #include <QEvent>
 #include <QObject>
-#include <QPointF>
-#include <QRectF>
 #include <QSize>
 #include <QString>
 
@@ -62,6 +60,8 @@ public:
 
     void setSize(QSize size);
 
+    quint64 objectSerial() const;
+
     /**
      * Set the system's clipboard data.
      *
@@ -92,16 +92,11 @@ protected:
     std::optional<VirtualMonitor> virtualMonitor() const;
     std::optional<int> activeStream() const;
 
-    /**
-     * Map a position in stream pixels to a position in the logical
-     * coordinate space of \p target.
-     */
-    QPointF mapToLogical(const QPointF &position, const QRectF &target) const;
-
     void setStarted(bool started);
     void setLogicalSize(QSize size);
     void setNodeId(quint32 nodeId);
     void setPipeWireFd(int fd);
+    void setObjectSerial(quint64 objectSerial);
 
 private:
     class Private;
