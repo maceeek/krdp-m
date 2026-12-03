@@ -1,7 +1,7 @@
 # KRdp-M
 
 KRdp-M is a fork of [KRdp](https://invent.kde.org/plasma/krdp), the RDP server
-of KDE Plasma, based on its Plasma 6.8.3 release. It adds virtual displays that
+of KDE Plasma, based on its Plasma 6.8.4 release. It adds virtual displays that
 follow the RDP client, see [Virtual displays](#virtual-displays) below,
 [hardware encoding on NVIDIA GPUs](#hardware-encoding-on-nvidia-gpus) and
 [AV1 encoding](#av1-encoding) for clients using FreeRDP-M.

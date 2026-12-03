@@ -12,7 +12,7 @@
 # to the source below.
 
 pkgname=krdp-m-git
-pkgver=6.8.3.r0.g0000000
+pkgver=6.8.4.r0.g0000000
 pkgrel=1
 pkgdesc='KDE RDP server with virtual displays that follow the client, NVENC and AV1 encoding (fork of krdp)'
 arch=(x86_64)
