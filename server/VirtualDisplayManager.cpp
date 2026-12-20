@@ -139,6 +139,34 @@ void VirtualDisplayManager::setMaximumSize(const QSize &size)
     }
 }
 
+void VirtualDisplayManager::setExternalOutputs(const QStringList &names)
+{
+    m_externalOutputs.clear();
+    for (const auto &name : names) {
+        if (!name.trimmed().isEmpty()) {
+            m_externalOutputs.append(name.trimmed());
+        }
+    }
+    m_attempts = 0;
+    scheduleReconcile();
+}
+
+bool VirtualDisplayManager::hasExternalOutput() const
+{
+    if (!m_config || m_externalOutputs.isEmpty()) {
+        return false;
+    }
+    const auto outputs = m_config->outputs();
+    return std::ranges::any_of(outputs, [this](const auto &output) {
+        return output->isConnected() && isExternal(output);
+    });
+}
+
+bool VirtualDisplayManager::hasRemoteSessions() const
+{
+    return !m_displays.empty() || hasExternalOutput();
+}
+
 QSize VirtualDisplayManager::sanitizeSize(const QSize &size) const
 {
     // Limits from [MS-RDPEDISP], the encoder needs even dimensions.
@@ -212,6 +240,13 @@ void VirtualDisplayManager::addSession(KRdp::AbstractSession *session, const QSi
         scheduleReconcile();
     });
 
+    if (m_displays.empty()) {
+        // The first RDP session after someone at the computer took the
+        // physical outputs back is exclusive again, also while an external
+        // output keeps existing.
+        m_localTakeover = false;
+    }
+
     qCInfo(KRDP_DISPLAYS) << "Virtual monitor" << display->outputName << "requested at" << display->size << "scale" << scale << "position" << position << "mode"
                           << m_mode;
 
@@ -241,7 +276,7 @@ void VirtualDisplayManager::removeSession(std::unique_ptr<KRdp::AbstractSession>
         return !display->session || display->session == session.get();
     });
 
-    if (m_displays.empty()) {
+    if (!hasRemoteSessions()) {
         // The next remote session gets the exclusive mode again.
         m_localTakeover = false;
     }
@@ -269,7 +304,7 @@ void VirtualDisplayManager::returnToLocalDisplays()
     qCInfo(KRDP_DISPLAYS) << "Returning the physical outputs to the local user";
     // Without remote sessions there is nothing to take over, only restore.
     // Otherwise the next remote session would not be exclusive.
-    m_localTakeover = !m_displays.empty();
+    m_localTakeover = hasRemoteSessions();
     m_attempts = 0;
     scheduleReconcile();
 }
@@ -349,7 +384,7 @@ void VirtualDisplayManager::resolveOutputs()
 
 bool VirtualDisplayManager::exclusivePending() const
 {
-    return m_mode == Mode::Exclusive && !m_localTakeover && !m_restoreRequested && !m_displays.empty();
+    return m_mode == Mode::Exclusive && !m_localTakeover && !m_restoreRequested && hasRemoteSessions();
 }
 
 bool VirtualDisplayManager::wantsExclusive() const
@@ -359,7 +394,10 @@ bool VirtualDisplayManager::wantsExclusive() const
     }
 
     // Only ever disable the physical outputs once there is a virtual one to
-    // show the desktop on.
+    // show the desktop on. An external output only counts while it exists.
+    if (hasExternalOutput()) {
+        return true;
+    }
     return std::ranges::any_of(m_displays, [](const auto &display) {
         return display->outputId != -1;
     });
@@ -370,6 +408,41 @@ void VirtualDisplayManager::reconcile()
     if (!m_config) {
         return;
     }
+
+    const bool externalPresent = hasExternalOutput();
+    if (externalPresent != m_externalPresent) {
+        m_externalPresent = externalPresent;
+        qCInfo(KRDP_DISPLAYS) << (externalPresent ? "External remote output appeared" : "External remote output is gone");
+        if (!hasRemoteSessions()) {
+            // The next remote session gets the exclusive mode again.
+            m_localTakeover = false;
+        }
+        m_attempts = 0;
+        Q_EMIT externalOutputChanged(externalPresent);
+    }
+
+    QStringList virtualOutputs;
+    for (const auto &output : m_config->outputs()) {
+        if (output->isConnected() && !isHardware(output)) {
+            virtualOutputs.append(output->name());
+        }
+    }
+    virtualOutputs.sort();
+    if (virtualOutputs != m_virtualOutputs) {
+        m_virtualOutputs = virtualOutputs;
+        m_virtualOutputsChanged.start();
+    }
+
+    if (!hasRemoteSessions() && !m_haveSavedLayout) {
+        const auto layout = physicalLayout(m_config);
+        const bool anyEnabled = std::ranges::any_of(layout, [](const auto &value) {
+            return value.toObject()[u"enabled"_s].toBool();
+        });
+        if (anyEnabled) {
+            m_localLayout = layout;
+        }
+    }
+
     if (exclusivePending() && !m_haveSavedLayout) {
         // Save the layout before the virtual output exists. Once it gets
         // created, KWin applies the configuration it stored for this set of
@@ -393,7 +466,9 @@ void VirtualDisplayManager::reconcile()
 
     if (wantsExclusive()) {
         changed = applyExclusive(config);
-    } else if (m_haveSavedLayout && !exclusivePending()) {
+    } else if ((m_haveSavedLayout || m_restoreRequested) && !exclusivePending()) {
+        // Without a saved layout, this only turns the physical outputs on if
+        // all of them are off.
         changed = applySavedLayout(config);
     } else if (m_mode != Mode::Disabled) {
         // Also while waiting for the virtual output of a new remote session,
@@ -410,6 +485,9 @@ void VirtualDisplayManager::reconcile()
 
         if (wantsExclusive()) {
             setExclusive(true);
+            // Sessions that ended do not need to wait for the physical
+            // outputs, the remaining remote sessions keep them off.
+            releaseSessions();
         } else if (m_haveSavedLayout && !exclusivePending()) {
             qCInfo(KRDP_DISPLAYS) << "Physical outputs restored";
             clearSavedLayout();
@@ -467,24 +545,32 @@ bool VirtualDisplayManager::applyExclusive(const KScreen::ConfigPtr &config)
     const auto outputs = config->outputs();
 
     if (m_exclusive && m_lastApply.isValid() && m_lastApply.elapsed() > OwnChangeGraceMs) {
+        // When a virtual output appeared or disappeared, KWin applied what it
+        // stored for the new set of outputs, which may have turned physical
+        // outputs on. That is not someone at the computer, turn them off again.
+        const bool kwinRestoredSetup = m_virtualOutputsChanged.isValid() && m_virtualOutputsChanged.elapsed() < OwnChangeGraceMs;
+
         // A physical output got enabled or plugged in while we are exclusive,
         // that means someone is at the computer.
         for (const auto &output : outputs) {
             // Other virtual outputs may come and go, e.g. when an application
             // starts a screencast, only react to hardware.
-            if (!isHardware(output) || !output->isConnected()) {
+            if (!isHardware(output) || isExternal(output) || !output->isConnected()) {
                 continue;
             }
-            if (output->isEnabled() || !m_physicalOutputsAtEntry.contains(output->name())) {
+            if ((output->isEnabled() && !kwinRestoredSetup) || !m_physicalOutputsAtEntry.contains(output->name())) {
                 qCInfo(KRDP_DISPLAYS) << "Physical output" << output->name() << "changed while exclusive, returning to local displays";
                 m_localTakeover = true;
+                Q_EMIT physicalOutputChangedWhileExclusive();
                 return m_haveSavedLayout ? applySavedLayout(config) : false;
             }
         }
     }
 
     for (const auto &output : outputs) {
-        if (!isOurs(output) && output->isConnected() && output->isEnabled()) {
+        // Virtual outputs of other programs, e.g. of a screencast, are left
+        // alone. KWin does not let us disable them anyway.
+        if (isHardware(output) && !isOurs(output) && output->isConnected() && output->isEnabled()) {
             qCInfo(KRDP_DISPLAYS) << "Disabling physical output" << output->name();
             output->setEnabled(false);
             changed = true;
@@ -566,9 +652,14 @@ bool VirtualDisplayManager::applySavedLayout(const KScreen::ConfigPtr &config)
             physicalGeometry |= QRect(pos, config->logicalSizeForOutputInt(*output));
         }
     } else {
-        // Fall back to enabling whatever is connected.
+        // Fall back to enabling whatever is connected, unless some physical
+        // output is on already. E.g. KWin restored its own layout when a
+        // virtual output disappeared, that may have outputs the user keeps off.
+        const bool anyEnabled = std::ranges::any_of(outputs, [this](const auto &output) {
+            return isHardware(output) && !isExternal(output) && output->isConnected() && output->isEnabled();
+        });
         for (const auto &output : outputs) {
-            if (!isHardware(output) || !output->isConnected()) {
+            if (!isHardware(output) || isExternal(output) || !output->isConnected() || (anyEnabled && !output->isEnabled())) {
                 continue;
             }
             if (!output->isEnabled()) {
@@ -685,6 +776,24 @@ void VirtualDisplayManager::placeVirtualOutputs(const KScreen::ConfigPtr &config
         }
         x += groupWidth;
     }
+
+    // External outputs go after ours, they only get enabled and placed.
+    for (const auto &output : config->outputs()) {
+        if (!output->isConnected() || !isExternal(output)) {
+            continue;
+        }
+        if (!output->isEnabled()) {
+            output->setEnabled(true);
+            changed = true;
+        }
+        const QPoint pos(x, 0);
+        if (output->pos() != pos) {
+            output->setPos(pos);
+            changed = true;
+        }
+        priorities.insert(output, priorities.size() + 1);
+        x += config->logicalSizeForOutputInt(*output).width();
+    }
 }
 
 bool VirtualDisplayManager::applyDisplayModes(const KScreen::ConfigPtr &config)
@@ -770,17 +879,16 @@ void VirtualDisplayManager::setExclusive(bool exclusive)
     Q_EMIT exclusiveChanged(exclusive);
 }
 
-void VirtualDisplayManager::saveLayout(const KScreen::ConfigPtr &config)
+QJsonArray VirtualDisplayManager::physicalLayout(const KScreen::ConfigPtr &config) const
 {
     QJsonArray outputs;
-    m_physicalOutputsAtEntry.clear();
 
     for (const auto &output : config->outputs()) {
-        if (isOurs(output) || !output->isConnected()) {
+        // Only the physical outputs get restored. A virtual output of another
+        // program would make a layout without any physical output look usable.
+        if (isOurs(output) || !isHardware(output) || !output->isConnected()) {
             continue;
         }
-
-        m_physicalOutputsAtEntry.append(output->name());
 
         const auto mode = output->currentMode();
         outputs.append(QJsonObject{
@@ -795,6 +903,26 @@ void VirtualDisplayManager::saveLayout(const KScreen::ConfigPtr &config)
             {u"scale"_s, output->scale()},
             {u"priority"_s, int(output->priority())},
         });
+    }
+
+    return outputs;
+}
+
+void VirtualDisplayManager::saveLayout(const KScreen::ConfigPtr &config)
+{
+    auto outputs = physicalLayout(config);
+
+    m_physicalOutputsAtEntry.clear();
+    bool anyEnabled = false;
+    for (const auto &value : std::as_const(outputs)) {
+        m_physicalOutputsAtEntry.append(value.toObject()[u"name"_s].toString());
+        anyEnabled = anyEnabled || value.toObject()[u"enabled"_s].toBool();
+    }
+    if (!anyEnabled && !m_localLayout.isEmpty()) {
+        // KWin turned them off already, when it created an external output
+        // with the configuration it stored during an earlier remote session.
+        qCInfo(KRDP_DISPLAYS) << "Physical outputs are off already, saving their last local layout";
+        outputs = m_localLayout;
     }
 
     auto group = layoutGroup();
@@ -820,7 +948,12 @@ bool VirtualDisplayManager::isOurs(const KScreen::OutputPtr &output) const
         return display->outputId == output->id();
     });
     // Also catches outputs of sessions that are being released.
-    return managed || output->name().startsWith(VirtualOutputPrefix + MonitorNameBase);
+    return managed || output->name().startsWith(VirtualOutputPrefix + MonitorNameBase) || isExternal(output);
+}
+
+bool VirtualDisplayManager::isExternal(const KScreen::OutputPtr &output) const
+{
+    return m_externalOutputs.contains(output->name());
 }
 
 bool VirtualDisplayManager::isHardware(const KScreen::OutputPtr &output)

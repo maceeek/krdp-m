@@ -201,8 +201,15 @@ SessionController::SessionController(KRdp::Server *server, SessionType sessionTy
     m_sni->setContextMenu(menu);
 
     connect(m_virtualDisplays, &VirtualDisplayManager::exclusiveChanged, this, [this](bool exclusive) {
-        m_localPresence->setArmed(exclusive);
+        updateLocalPresenceArmed();
         m_returnDisplaysAction->setVisible(exclusive);
+    });
+    connect(m_virtualDisplays, &VirtualDisplayManager::externalOutputChanged, this, &SessionController::updateLocalPresenceArmed);
+    connect(m_virtualDisplays, &VirtualDisplayManager::physicalOutputChangedWhileExclusive, this, [this]() {
+        // The monitors come back by themselves here, at least lock them.
+        if (m_lockOnTakeover && remoteUserConnected()) {
+            LocalPresenceMonitor::lockScreen();
+        }
     });
 }
 
@@ -233,6 +240,29 @@ void SessionController::setVirtualDisplayMode(VirtualDisplayManager::Mode mode)
 void SessionController::setVirtualDisplayMaximumSize(const QSize &size)
 {
     m_virtualDisplays->setMaximumSize(size);
+}
+
+void SessionController::setExternalVirtualOutputs(const QStringList &names)
+{
+    m_virtualDisplays->setExternalOutputs(names);
+}
+
+bool SessionController::remoteUserConnected() const
+{
+    if (m_virtualDisplays->hasExternalOutput()) {
+        return true;
+    }
+    return std::ranges::any_of(m_wrappers, [](const auto &wrapper) {
+        return !wrapper->connection.isNull();
+    });
+}
+
+void SessionController::updateLocalPresenceArmed()
+{
+    // Input of external remote sessions is injected like local input, e.g.
+    // Sunshine uses uinput, so it can not be told apart from someone at the
+    // computer. Only the global shortcut returns the displays then.
+    m_localPresence->setArmed(m_virtualDisplays->isExclusive() && !m_virtualDisplays->hasExternalOutput());
 }
 
 void SessionController::setLocalTakeoverPolicy(bool detectInput, bool lockScreen, bool disconnect)
@@ -408,10 +438,7 @@ void SessionController::onLocalUserDetected(const QString &reason)
 
     // Once the remote user has disconnected, there is nobody to protect from
     // whoever is at the computer, the monitors are only being restored.
-    const bool remoteUserConnected = std::ranges::any_of(m_wrappers, [](const auto &wrapper) {
-        return !wrapper->connection.isNull();
-    });
-    if (m_lockOnTakeover && remoteUserConnected) {
+    if (m_lockOnTakeover && remoteUserConnected()) {
         // Lock first, so whoever is at the computer does not get to see the
         // desktop of the remote user once the monitors come back.
         LocalPresenceMonitor::lockScreen();

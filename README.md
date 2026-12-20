@@ -90,11 +90,46 @@ All keys are in the `[VirtualDisplay]` group of `~/.config/krdpserverrc`:
 | `DetectLocalInput` | `true` | Give the monitors back when local input is detected. |
 | `LockOnLocalTakeover` | `true` | Lock the screen before giving the monitors back while a remote user is connected. |
 | `DisconnectOnLocalTakeover` | `false` | Disconnect remote clients when giving the monitors back. |
+| `ExternalVirtualOutputs` | empty | Outputs of other remote desktop servers that count as remote sessions, see below. |
 
 ```bash
 kwriteconfig6 --file krdpserverrc --group VirtualDisplay --key VirtualDisplayMode Extend
 systemctl --user restart app-org.kde.krdpserver.service
 ```
+
+### Other remote desktop servers
+
+Other programs can stream a virtual monitor of their own, e.g. Sunshine for
+Moonlight clients. In exclusive mode krdpserver only ever turns off the
+monitors of the computer, virtual outputs of other programs are left alone.
+To have the monitors turned off while such a program streams too, list the
+name of its output in `ExternalVirtualOutputs`. While that output exists it
+counts as a remote session: the monitors are turned off and their layout is
+saved, and they come back once the last remote session, RDP or not, is gone.
+That way only krdpserver turns the monitors off and on while RDP and the
+other program are used at the same time.
+
+```bash
+kwriteconfig6 --file krdpserverrc --group VirtualDisplay --key ExternalVirtualOutputs Virtual-sunshine
+systemctl --user restart app-org.kde.krdpserver.service
+```
+
+Things to know:
+
+- The monitors are off for as long as the output exists, not only while a
+  client is streaming. Create the output only while the program runs.
+- Its input is usually injected like local input (Sunshine uses uinput), so
+  local input is not detected while an external output exists. Use
+  **Meta+Ctrl+Alt+R** to get the monitors back, the screen gets locked first.
+  The next RDP session is exclusive again.
+- KWin remembers the layout of the outputs for every set of outputs. When the
+  output appears after it existed during an earlier remote session, KWin turns
+  the monitors off by itself, also when krdpserver is not running. The
+  shortcut turns them back on then, and they come back by themselves when the
+  output disappears.
+- When krdpserver stops or restarts while the output exists, it gives the
+  monitors back without locking the screen, and turns them off again once it
+  runs.
 
 ### Requirements
 

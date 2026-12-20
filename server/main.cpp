@@ -45,13 +45,14 @@ static std::optional<VirtualDisplayManager::Mode> parseVirtualDisplayMode(QStrin
 
 /**
  * Restore the physical outputs saved by a krdpserver that did not exit cleanly.
+ *
+ * Without a saved layout, the physical outputs are only turned on when all of
+ * them are off. KWin turns them off by itself when a virtual output of another
+ * program appears that existed during an earlier remote session, e.g. while
+ * krdpserver is not running.
  */
 static int restoreDisplays(QApplication &application)
 {
-    if (!VirtualDisplayManager::hasSavedLayout()) {
-        return 0;
-    }
-
     VirtualDisplayManager manager;
     int result = 1;
     QObject::connect(&manager, &VirtualDisplayManager::restoreFinished, &application, [&result](bool success) {
@@ -218,6 +219,7 @@ int main(int argc, char **argv)
     }
     controller.setVirtualDisplayMode(virtualDisplayMode);
     controller.setVirtualDisplayMaximumSize(QSize(config->maximumWidth(), config->maximumHeight()));
+    controller.setExternalVirtualOutputs(config->externalVirtualOutputs());
     controller.setLocalTakeoverPolicy(config->detectLocalInput(), config->lockOnLocalTakeover(), config->disconnectOnLocalTakeover());
 
     // Restore the physical monitors before exiting, if we turned them off.
