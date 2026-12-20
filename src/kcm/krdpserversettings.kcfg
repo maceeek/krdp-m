@@ -72,6 +72,10 @@ SPDX-License-Identifier: BSD-2-Clause
       <min>480</min>
       <max>8192</max>
     </entry>
+    <entry name="externalVirtualOutputs" key="ExternalVirtualOutputs" type="StringList">
+      <label>Outputs of other remote desktop servers, e.g. Virtual-sunshine, that count as remote sessions</label>
+      <default></default>
+    </entry>
     <entry name="detectLocalInput" key="DetectLocalInput" type="Bool">
       <label>Give the physical monitors back when local keyboard or mouse input is detected</label>
       <default>true</default>

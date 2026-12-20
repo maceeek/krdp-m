@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 KRdp-M contributors
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
@@ -98,6 +101,20 @@ private Q_SLOTS:
     void testMonitorNames();
     void testMultipleMonitors_data();
     void testMultipleMonitors();
+    void testExternalOutput();
+    void testExternalOutputWithSession_data();
+    void testExternalOutputWithSession();
+    void testForeignVirtualOutputUntouched();
+    void testExternalOutputAppears();
+    void testKWinAppliesStoredExclusiveSetup();
+    void testKWinRestoresSetupWhenExternalGoes();
+    void testNewSessionAfterTakeoverWithExternal();
+    void testExternalHardwareOutput();
+    void testEndedSessionReleasedWhileExclusive();
+    void testRestoreWithoutSavedLayout();
+
+private:
+    void useExternalFixture();
 };
 
 void VirtualDisplayManagerTest::initTestCase()
@@ -117,6 +134,53 @@ void VirtualDisplayManagerTest::init()
     auto stateConfig = KSharedConfig::openStateConfig(u"krdp-serverstaterc"_s);
     stateConfig->deleteGroup(u"SavedDisplayLayout"_s);
     stateConfig->sync();
+}
+
+void VirtualDisplayManagerTest::useExternalFixture()
+{
+    KScreen::BackendManager::instance()->shutdownBackend();
+    KScreen::BackendManager::instance()->setBackendArgs({{u"TEST_DATA"_s, QFINDTESTDATA("data/external.json")}});
+}
+
+namespace
+{
+void setBackendConfig(const KScreen::ConfigPtr &config)
+{
+    KScreen::BackendManager::instance()->setConfig(config);
+    auto operation = new KScreen::SetConfigOperation(config);
+    QVERIFY(operation->exec());
+}
+
+// Like KWin when the program that created the output closes its stream.
+void removeOutput(const QString &name)
+{
+    auto config = currentConfig()->clone();
+    config->removeOutput(output(config, name)->id());
+    setBackendConfig(config);
+}
+
+QByteArray savedLayout()
+{
+    auto stateConfig = KSharedConfig::openStateConfig(u"krdp-serverstaterc"_s);
+    stateConfig->reparseConfiguration();
+    return stateConfig->group(u"SavedDisplayLayout"_s).readEntry("Outputs", QByteArray());
+}
+
+/**
+ * Takes the external output out of the configuration, so a test can add it
+ * later, as well as Virtual-krdp. Returns the external output. The user keeps
+ * HDMI-A-1 turned off.
+ */
+KScreen::OutputPtr withoutVirtualOutputs()
+{
+    auto config = currentConfig()->clone();
+    auto sunshine = output(config, u"Virtual-sunshine"_s)->clone();
+    config->removeOutput(output(config, u"Virtual-sunshine"_s)->id());
+    config->removeOutput(output(config, u"Virtual-krdp"_s)->id());
+    output(config, u"HDMI-A-1"_s)->setEnabled(false);
+    setBackendConfig(config);
+    return sunshine;
+}
 }
 
 void VirtualDisplayManagerTest::cleanup()
@@ -522,6 +586,331 @@ void VirtualDisplayManagerTest::testMultipleMonitors()
     manager.removeSession(std::move(second));
     QTRY_VERIFY(!VirtualDisplayManager::hasSavedLayout());
     QTRY_VERIFY(output(currentConfig(), u"eDP-1"_s)->isEnabled());
+}
+
+void VirtualDisplayManagerTest::testExternalOutput()
+{
+    useExternalFixture();
+    removeOutput(u"Virtual-krdp"_s);
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    QSignalSpy externalSpy(&manager, &VirtualDisplayManager::externalOutputChanged);
+    manager.setExternalOutputs({u"Virtual-sunshine"_s});
+
+    // An external output alone turns the physical outputs off.
+    QTRY_VERIFY(manager.isExclusive());
+    QVERIFY(manager.hasExternalOutput());
+    QCOMPARE(externalSpy.count(), 1);
+    QVERIFY(VirtualDisplayManager::hasSavedLayout());
+    auto config = currentConfig();
+    QVERIFY(!output(config, u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(config, u"HDMI-A-1"_s)->isEnabled());
+    auto external = output(config, u"Virtual-sunshine"_s);
+    QVERIFY(external->isEnabled());
+    QCOMPARE(external->pos(), QPoint(0, 0));
+    QCOMPARE(currentSize(external), QSize(1920, 1200));
+
+    // And they come back once it is gone.
+    removeOutput(u"Virtual-sunshine"_s);
+    QTRY_VERIFY(!manager.isExclusive());
+    QVERIFY(!manager.hasExternalOutput());
+    QTRY_VERIFY(!VirtualDisplayManager::hasSavedLayout());
+    config = currentConfig();
+    QVERIFY(output(config, u"eDP-1"_s)->isEnabled());
+    QVERIFY(output(config, u"HDMI-A-1"_s)->isEnabled());
+    QCOMPARE(output(config, u"HDMI-A-1"_s)->pos(), QPoint(1920, 0));
+}
+
+void VirtualDisplayManagerTest::testExternalOutputWithSession_data()
+{
+    QTest::addColumn<bool>("sessionEndsFirst");
+    QTest::newRow("session ends first") << true;
+    QTest::newRow("external output goes first") << false;
+}
+
+void VirtualDisplayManagerTest::testExternalOutputWithSession()
+{
+    QFETCH(bool, sessionEndsFirst);
+
+    useExternalFixture();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u"Virtual-sunshine"_s});
+    QTRY_VERIFY(manager.isExclusive());
+
+    auto session = std::make_unique<FakeSession>(u"Virtual-krdp"_s);
+    manager.addSession(session.get(), QSize(1280, 720), 1.0);
+
+    // Both remote monitors next to each other, ours first.
+    QTRY_COMPARE(output(currentConfig(), u"Virtual-sunshine"_s)->pos(), QPoint(1280, 0));
+    auto config = currentConfig();
+    QVERIFY(output(config, u"Virtual-krdp"_s)->isEnabled());
+    QCOMPARE(output(config, u"Virtual-krdp"_s)->pos(), QPoint(0, 0));
+    QVERIFY(!output(config, u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(config, u"HDMI-A-1"_s)->isEnabled());
+
+    // The physical outputs stay off while either remote session is left.
+    if (sessionEndsFirst) {
+        manager.removeSession(std::move(session));
+    } else {
+        removeOutput(u"Virtual-sunshine"_s);
+    }
+    QTest::qWait(1000);
+    QVERIFY(manager.isExclusive());
+    QVERIFY(!output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(currentConfig(), u"HDMI-A-1"_s)->isEnabled());
+
+    if (sessionEndsFirst) {
+        removeOutput(u"Virtual-sunshine"_s);
+    } else {
+        manager.removeSession(std::move(session));
+    }
+    QTRY_VERIFY(!manager.isExclusive());
+    QTRY_VERIFY(!VirtualDisplayManager::hasSavedLayout());
+    config = currentConfig();
+    QVERIFY(output(config, u"eDP-1"_s)->isEnabled());
+    QVERIFY(output(config, u"HDMI-A-1"_s)->isEnabled());
+    QCOMPARE(output(config, u"HDMI-A-1"_s)->pos(), QPoint(1920, 0));
+}
+
+void VirtualDisplayManagerTest::testForeignVirtualOutputUntouched()
+{
+    // Without being registered, Virtual-sunshine is just some screencast.
+    useExternalFixture();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+
+    QTest::qWait(500);
+    QVERIFY(!manager.isExclusive());
+    QVERIFY(!VirtualDisplayManager::hasSavedLayout());
+
+    auto session = std::make_unique<FakeSession>(u"Virtual-krdp"_s);
+    manager.addSession(session.get(), QSize(1280, 720), 1.0);
+    QTRY_VERIFY(manager.isExclusive());
+
+    // Only the physical outputs are turned off, and only those are saved.
+    auto config = currentConfig();
+    QVERIFY(!output(config, u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(config, u"HDMI-A-1"_s)->isEnabled());
+    QVERIFY(output(config, u"Virtual-sunshine"_s)->isEnabled());
+    const auto saved = KSharedConfig::openStateConfig(u"krdp-serverstaterc"_s)->group(u"SavedDisplayLayout"_s).readEntry("Outputs", QByteArray());
+    QVERIFY(!saved.contains("Virtual-sunshine"));
+    QVERIFY(saved.contains("HDMI-A-1"));
+}
+
+void VirtualDisplayManagerTest::testExternalOutputAppears()
+{
+    // Sunshine starts while krdpserver runs, the first time ever: KWin has
+    // nothing stored for this set of outputs and leaves the others alone.
+    useExternalFixture();
+    auto sunshine = withoutVirtualOutputs();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u" Virtual-sunshine "_s});
+    QTest::qWait(500);
+    QVERIFY(!manager.isExclusive());
+    QVERIFY(!VirtualDisplayManager::hasSavedLayout());
+
+    auto config = currentConfig()->clone();
+    config->addOutput(sunshine);
+    setBackendConfig(config);
+    QTRY_VERIFY(manager.isExclusive());
+    QVERIFY(!output(currentConfig(), u"eDP-1"_s)->isEnabled());
+
+    removeOutput(u"Virtual-sunshine"_s);
+    QTRY_VERIFY(!VirtualDisplayManager::hasSavedLayout());
+    QTest::qWait(500);
+    QVERIFY(output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(currentConfig(), u"HDMI-A-1"_s)->isEnabled());
+}
+
+void VirtualDisplayManagerTest::testKWinAppliesStoredExclusiveSetup()
+{
+    // Later starts: KWin stored the physical outputs off for this set of
+    // outputs and turns them off itself while creating the external output.
+    useExternalFixture();
+    auto sunshine = withoutVirtualOutputs();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u"Virtual-sunshine"_s});
+    QTest::qWait(500);
+
+    auto config = currentConfig()->clone();
+    sunshine->setPos(QPoint(0, 0));
+    config->addOutput(sunshine);
+    output(config, u"eDP-1"_s)->setEnabled(false);
+    setBackendConfig(config);
+    QTRY_VERIFY(manager.isExclusive());
+
+    // What gets saved is the layout from before, not what KWin applied.
+    const auto saved = QJsonDocument::fromJson(savedLayout()).array();
+    QCOMPARE(saved.size(), 2);
+    for (const auto &value : saved) {
+        const auto entry = value.toObject();
+        QCOMPARE(entry[u"enabled"_s].toBool(), entry[u"name"_s].toString() == u"eDP-1");
+    }
+
+    // When it is gone, KWin turns on what it stored for the physical outputs
+    // alone, and the output the user keeps off stays off.
+    config = currentConfig()->clone();
+    config->removeOutput(output(config, u"Virtual-sunshine"_s)->id());
+    output(config, u"eDP-1"_s)->setEnabled(true);
+    setBackendConfig(config);
+    QTRY_VERIFY(!VirtualDisplayManager::hasSavedLayout());
+    QTest::qWait(500);
+    QVERIFY(output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(currentConfig(), u"HDMI-A-1"_s)->isEnabled());
+}
+
+void VirtualDisplayManagerTest::testKWinRestoresSetupWhenExternalGoes()
+{
+    // Sunshine first, then RDP. When Sunshine stops, KWin applies what it
+    // stored for the physical outputs with Virtual-krdp, from the end of an
+    // earlier RDP session: physical outputs on. That is not someone at the
+    // computer.
+    useExternalFixture();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u"Virtual-sunshine"_s});
+    QSignalSpy takeoverSpy(&manager, &VirtualDisplayManager::physicalOutputChangedWhileExclusive);
+    QTRY_VERIFY(manager.isExclusive());
+
+    auto session = std::make_unique<FakeSession>(u"Virtual-krdp"_s);
+    manager.addSession(session.get(), QSize(1280, 720), 1.0);
+    QTRY_COMPARE(output(currentConfig(), u"Virtual-sunshine"_s)->pos(), QPoint(1280, 0));
+    QTest::qWait(3500);
+
+    auto config = currentConfig()->clone();
+    config->removeOutput(output(config, u"Virtual-sunshine"_s)->id());
+    output(config, u"eDP-1"_s)->setEnabled(true);
+    setBackendConfig(config);
+
+    QTRY_VERIFY(!output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QVERIFY(manager.isExclusive());
+    QCOMPARE(takeoverSpy.count(), 0);
+
+    // Someone turning a monitor on later still counts.
+    QTest::qWait(3500);
+    config = currentConfig()->clone();
+    output(config, u"HDMI-A-1"_s)->setEnabled(true);
+    setBackendConfig(config);
+    QTRY_VERIFY(!manager.isExclusive());
+    QCOMPARE(takeoverSpy.count(), 1);
+}
+
+void VirtualDisplayManagerTest::testNewSessionAfterTakeoverWithExternal()
+{
+    useExternalFixture();
+    removeOutput(u"Virtual-krdp"_s);
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u"Virtual-sunshine"_s});
+    QTRY_VERIFY(manager.isExclusive());
+
+    // Someone at the computer takes the physical outputs back while the
+    // external output stays.
+    manager.returnToLocalDisplays();
+    QTRY_VERIFY(!manager.isExclusive());
+    QTRY_VERIFY(output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QTest::qWait(500);
+    QVERIFY(!manager.isExclusive());
+
+    // The next RDP session is exclusive again. The fixture has no output for
+    // it any more, so it is put back like KWin would create it.
+    auto config = currentConfig()->clone();
+    KScreen::OutputPtr krdp(new KScreen::Output);
+    krdp->setId(3);
+    krdp->setName(u"Virtual-krdp"_s);
+    KScreen::ModePtr mode(new KScreen::Mode);
+    mode->setId(u"31"_s);
+    mode->setSize(QSize(1280, 720));
+    mode->setRefreshRate(60);
+    krdp->setModes({{mode->id(), mode}});
+    krdp->setCurrentModeId(mode->id());
+    krdp->setConnected(true);
+    krdp->setEnabled(true);
+    krdp->setPos(QPoint(8000, 0));
+    config->addOutput(krdp);
+    setBackendConfig(config);
+
+    auto session = std::make_unique<FakeSession>(u"Virtual-krdp"_s);
+    manager.addSession(session.get(), QSize(1280, 720), 1.0);
+    QTRY_VERIFY(manager.isExclusive());
+    QVERIFY(!output(currentConfig(), u"eDP-1"_s)->isEnabled());
+}
+
+void VirtualDisplayManagerTest::testExternalHardwareOutput()
+{
+    // An external output not named like a virtual one is never mistaken for
+    // someone at the computer.
+    useExternalFixture();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u"HDMI-A-1"_s});
+    QTRY_VERIFY(manager.isExclusive());
+    QVERIFY(!output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QVERIFY(output(currentConfig(), u"HDMI-A-1"_s)->isEnabled());
+
+    QTest::qWait(3500);
+    auto config = currentConfig()->clone();
+    output(config, u"Virtual-sunshine"_s)->setPos(QPoint(7000, 0));
+    setBackendConfig(config);
+    QTest::qWait(1000);
+    QVERIFY(manager.isExclusive());
+}
+
+void VirtualDisplayManagerTest::testEndedSessionReleasedWhileExclusive()
+{
+    useExternalFixture();
+    VirtualDisplayManager manager;
+    manager.setMode(VirtualDisplayManager::Mode::Exclusive);
+    manager.setExternalOutputs({u"Virtual-sunshine"_s});
+    auto session = std::make_unique<FakeSession>(u"Virtual-krdp"_s);
+    QPointer<KRdp::AbstractSession> released = session.get();
+    manager.addSession(session.get(), QSize(1280, 720), 1.0);
+    QTRY_VERIFY(manager.isExclusive());
+
+    // The external output keeps the physical outputs off, nothing to wait for.
+    manager.removeSession(std::move(session));
+    QTRY_VERIFY_WITH_TIMEOUT(!released, 2000);
+    QVERIFY(manager.isExclusive());
+}
+
+void VirtualDisplayManagerTest::testRestoreWithoutSavedLayout()
+{
+    // All physical outputs off without a saved layout, e.g. KWin turned them
+    // off for an external output while krdpserver was not running.
+    auto config = currentConfig();
+    output(config, u"eDP-1"_s)->setEnabled(false);
+    output(config, u"HDMI-A-1"_s)->setEnabled(false);
+    auto operation = new KScreen::SetConfigOperation(config);
+    QVERIFY(operation->exec());
+    QVERIFY(!VirtualDisplayManager::hasSavedLayout());
+
+    {
+        VirtualDisplayManager manager;
+        QSignalSpy finishedSpy(&manager, &VirtualDisplayManager::restoreFinished);
+        manager.restoreSavedLayout();
+        QVERIFY(finishedSpy.wait());
+        QCOMPARE(finishedSpy.first().first().toBool(), true);
+    }
+    config = currentConfig();
+    QVERIFY(output(config, u"eDP-1"_s)->isEnabled());
+    QVERIFY(output(config, u"HDMI-A-1"_s)->isEnabled());
+
+    // With one of them on, the others are left alone.
+    config = currentConfig();
+    output(config, u"HDMI-A-1"_s)->setEnabled(false);
+    operation = new KScreen::SetConfigOperation(config);
+    QVERIFY(operation->exec());
+    {
+        VirtualDisplayManager manager;
+        QSignalSpy finishedSpy(&manager, &VirtualDisplayManager::restoreFinished);
+        manager.restoreSavedLayout();
+        QVERIFY(finishedSpy.wait());
+    }
+    QVERIFY(output(currentConfig(), u"eDP-1"_s)->isEnabled());
+    QVERIFY(!output(currentConfig(), u"HDMI-A-1"_s)->isEnabled());
 }
 
 QTEST_GUILESS_MAIN(VirtualDisplayManagerTest)

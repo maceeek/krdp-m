@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QMap>
 #include <QObject>
 #include <QPoint>
@@ -44,6 +45,13 @@ class AbstractSession;
  * krdpserver exits for any reason. The saved layout here is a second line of
  * defence on top of that.
  *
+ * Outputs created by other remote desktop servers, e.g. a virtual monitor
+ * that Sunshine streams, can be registered with setExternalOutputs(). While
+ * one of them exists it counts as a remote session of its own: in exclusive
+ * mode the physical outputs are turned off, and given back once it is gone.
+ * That way only one program ever turns the physical outputs off and on, no
+ * matter which remote sessions come and go in which order.
+ *
  * All changes go through a single reconcile() step that compares the current
  * output configuration with the desired one and applies the difference, so
  * the manager converges on the right state regardless of the order in which
@@ -68,6 +76,17 @@ public:
     void setMode(Mode mode);
 
     void setMaximumSize(const QSize &size);
+
+    /**
+     * Names of outputs created by other programs for remote sessions, e.g.
+     * "Virtual-sunshine". They are treated like our own virtual monitors.
+     */
+    void setExternalOutputs(const QStringList &names);
+
+    /**
+     * Whether one of the external outputs currently exists.
+     */
+    bool hasExternalOutput() const;
 
     /**
      * Clamp a size requested by a client to a size we can create.
@@ -136,6 +155,12 @@ public:
 Q_SIGNALS:
     void exclusiveChanged(bool exclusive);
     void restoreFinished(bool success);
+    void externalOutputChanged(bool present);
+    /**
+     * A physical output got turned on or plugged in while the remote
+     * sessions had them off, the physical outputs are being given back.
+     */
+    void physicalOutputChangedWhileExclusive();
 
 private:
     struct Display {
@@ -167,6 +192,10 @@ private:
      * virtual output may not exist yet.
      */
     bool exclusivePending() const;
+    /**
+     * Whether any remote session is going on, ours or an external one.
+     */
+    bool hasRemoteSessions() const;
     bool wantsExclusive() const;
     bool applyExclusive(const KScreen::ConfigPtr &config);
     bool applySavedLayout(const KScreen::ConfigPtr &config);
@@ -179,6 +208,10 @@ private:
     void placeVirtualOutputs(const KScreen::ConfigPtr &config, int x, QMap<KScreen::OutputPtr, uint32_t> &priorities, bool &changed);
     void applyPriorities(const KScreen::ConfigPtr &config, QMap<KScreen::OutputPtr, uint32_t> &priorities, bool &changed);
 
+    /**
+     * The layout of the physical outputs in \p config, as saved to disk.
+     */
+    QJsonArray physicalLayout(const KScreen::ConfigPtr &config) const;
     void saveLayout(const KScreen::ConfigPtr &config);
     void clearSavedLayout();
 
@@ -192,9 +225,25 @@ private:
      * to a virtual output created by an application.
      */
     static bool isHardware(const KScreen::OutputPtr &output);
+    /**
+     * Whether the output was created by another program for a remote
+     * session, see setExternalOutputs().
+     */
+    bool isExternal(const KScreen::OutputPtr &output) const;
 
     Mode m_mode = Mode::Disabled;
     QSize m_maximumSize = QSize(4096, 4096);
+    QStringList m_externalOutputs;
+    bool m_externalPresent = false;
+    // The virtual outputs that exist, of any program. Whenever this changes,
+    // KWin applies the configuration it stored for the new set of outputs,
+    // which may turn physical outputs on or off by itself.
+    QStringList m_virtualOutputs;
+    QElapsedTimer m_virtualOutputsChanged;
+    // The layout of the physical outputs while no remote session was going
+    // on. KWin may already have turned them off when an external output
+    // appears, then this is what gets saved instead.
+    QJsonArray m_localLayout;
 
     KScreen::ConfigPtr m_config;
     bool m_operationInFlight = false;

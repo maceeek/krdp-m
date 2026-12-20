@@ -48,6 +48,11 @@ public:
     void setQuality(const std::optional<int> &quality);
     void setVirtualDisplayMode(VirtualDisplayManager::Mode mode);
     void setVirtualDisplayMaximumSize(const QSize &size);
+    /**
+     * Outputs of other remote desktop servers, e.g. Sunshine, that count as
+     * remote sessions, see VirtualDisplayManager::setExternalOutputs().
+     */
+    void setExternalVirtualOutputs(const QStringList &names);
     void setLocalTakeoverPolicy(bool detectInput, bool lockScreen, bool disconnect);
     void setSNIStatus(const KRdp::RdpConnection::State state);
     void stopFromSNI();
@@ -75,6 +80,11 @@ private:
     KRdp::MonitorLayout virtualMonitorLayout(const KRdp::MonitorLayout &clientLayout, int count) const;
     void applyRequestedLayout(SessionWrapper *wrapper, const KRdp::MonitorLayout &requested);
     void onLocalUserDetected(const QString &reason);
+    void updateLocalPresenceArmed();
+    /**
+     * Whether an RDP client or an external remote session is connected.
+     */
+    bool remoteUserConnected() const;
     bool usesVirtualDisplay() const;
     std::unique_ptr<KRdp::AbstractSession> makeSession(bool virtualDisplay);
 
