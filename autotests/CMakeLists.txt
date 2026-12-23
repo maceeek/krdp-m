@@ -29,6 +29,11 @@ add_executable(gfxcapabilitiestest gfxcapabilitiestest.cpp)
 target_link_libraries(gfxcapabilitiestest PRIVATE Qt6::Test KRdp)
 add_test(NAME gfxcapabilitiestest COMMAND gfxcapabilitiestest)
 
+add_executable(clipboardtexttest clipboardtexttest.cpp)
+target_include_directories(clipboardtexttest PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(clipboardtexttest PRIVATE Qt6::Test)
+add_test(NAME clipboardtexttest COMMAND clipboardtexttest)
+
 add_executable(networkdetectionsequencetest networkdetectionsequencetest.cpp)
 target_include_directories(networkdetectionsequencetest PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(networkdetectionsequencetest PRIVATE Qt6::Test)
