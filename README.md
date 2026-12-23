@@ -272,6 +272,25 @@ journalctl --user -u app-org.kde.krdpserver.service -f
 
 ## Installing on Arch Linux and CachyOS
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/maceeek/krdp-m/main/packaging/install.sh | bash
+```
+
+This installs KRdp-M, the RDP **server**, for the computer you want to connect
+to. The client is [KRDC-M](https://github.com/maceeek/krdc-m). The script also
+installs [FreeRDP-M](https://github.com/maceeek/freerdp-m), which KRdp-M needs.
+Both are built from their `main` branch with their PKGBUILDs.
+pacman asks before it replaces the `freerdp` and `krdp` packages, answer `y`.
+
+Run the same command again to update, it skips what is up to date. After an
+update, restart krdpserver, which disconnects current sessions:
+
+```bash
+systemctl --user restart app-org.kde.krdpserver.service
+```
+
+### Manually
+
 Install [FreeRDP-M](https://github.com/maceeek/freerdp-m#installing-on-arch-linux-and-cachyos)
 first, it replaces the `freerdp` package. Then:
 
