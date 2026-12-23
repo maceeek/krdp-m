@@ -33,13 +33,15 @@ Clients with several monitors get a virtual monitor for each of them,
 arranged like on the client, with windows moving between them as usual.
 Pointer input goes to the monitor the pointer is on.
 
+- **KRDC 26.12 or newer**: set *Resolution* to *Use All Screens Resolution* in
+  the connection settings. KRDC-M has this setting once it is based on KRDC
+  26.12; versions based on 26.08 use a single monitor.
 - **FreeRDP**: `xfreerdp3 /multimon` or `sdl-freerdp3 /multimon`, with
   `/dynamic-resolution` for a single monitor that follows the window.
 - **Windows Remote Desktop**: "Use all my monitors for the remote session".
 
-KRDC-M does not support several monitors. With *Resolution* set to *Current
-Window Size* in the connection settings, it uses a single monitor that follows
-the size of its window.
+With *Resolution* set to *Current Window Size*, KRDC and KRDC-M use a single
+monitor that follows the size of their window.
 
 The monitors are created when the client connects. Moving or resizing them
 during a session is supported for clients that report it; to use a different
