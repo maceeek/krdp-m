@@ -23,7 +23,7 @@ Run the same command again to update. It skips what is up to date.
 
 ## Manually
 
-Install [FreeRDP-M](https://github.com/maceeek/freerdp-m#installing-on-arch-linux-and-cachyos)
+Install [FreeRDP-M](https://github.com/maceeek/freerdp-m#installation)
 first, it replaces the `freerdp` package. Then:
 
 ```bash

@@ -8,15 +8,15 @@ Compared with KRdp, it adds:
 
 - Virtual displays that follow the size of the client window, while the
   monitors of the computer are turned off
-- Several monitors, with FreeRDP (`/multimon`) and Microsoft's client
+- Several monitors, with KRDC 26.12, FreeRDP (`/multimon`) and Microsoft's client
 - Hardware encoding on NVIDIA GPUs (NVENC)
 - AV1, which needs less bandwidth than H.264 for the same quality
 - Shared folders of the client in `~/thinclient_drives`
 
 This is the server, the matching client is
 [KRDC-M](https://github.com/maceeek/krdc-m). Other RDP clients (Microsoft's,
-Remmina, stock FreeRDP) work too and use H.264. KRDC-M does not support several
-monitors. KRdp-M is based on KRdp 6.8.4 and needs Plasma 6.8.
+Remmina, stock FreeRDP) work too and use H.264. KRdp-M is based on KRdp 6.8.4 and
+needs Plasma 6.8.
 
 ## Installation
 
