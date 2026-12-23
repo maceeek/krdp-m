@@ -18,6 +18,7 @@ target_sources(KRdp PRIVATE
     AbstractSession.cpp
     Clipboard.cpp
     Clipboard.h
+    ClipboardText_p.h
     EiConnection.cpp
     EiConnection.h
     RdpConnection.cpp

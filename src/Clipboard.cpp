@@ -8,6 +8,7 @@
 #include <freerdp/peer.h>
 #include <freerdp/server/cliprdr.h>
 
+#include "ClipboardText_p.h"
 #include "PeerContext_p.h"
 #include "RdpConnection.h"
 
@@ -294,7 +295,8 @@ uint32_t Clipboard::Private::onClientFormatDataResponse(const CLIPRDR_FORMAT_DAT
 
     clientData.reset(new QMimeData());
 
-    clientData->setText(QString::fromUtf16(reinterpret_cast<const char16_t *>(formatDataResponse->requestedFormatData), nCharacters));
+    const auto text = QString::fromUtf16(reinterpret_cast<const char16_t *>(formatDataResponse->requestedFormatData), nCharacters);
+    clientData->setText(withUnixLineEnds(text));
     Q_EMIT q->clientDataChanged();
 
     return CHANNEL_RC_OK;
