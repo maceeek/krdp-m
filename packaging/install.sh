@@ -69,6 +69,7 @@ for repository in "${repositories[@]}"; do
         continue
     fi
     printf '==> Building and installing %s\n' "$repository"
+    printf '    If pacman asks whether to remove %s, answer y, the default is no.\n' "${repository%-m}"
     git clone --quiet --depth 1 "$base_url/$repository.git" "$build_dir/$repository"
     (cd "$build_dir/$repository/packaging/archlinux" && makepkg -sif <&3) ||
         die "$repository was not installed, see the messages above."
